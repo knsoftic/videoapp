@@ -23,6 +23,18 @@
         <strong id="share-title">Share to</strong>
         <button type="button" class="icon-btn" data-close-sheet aria-label="Close"><x-icon name="x" :size="22" /></button>
     </header>
+    @auth
+        @php $targets = setting('messages_enabled') !== '0' ? auth()->user()->shareTargets(10) : collect(); @endphp
+        @if ($targets->isNotEmpty())
+            <div class="send-row" data-video-only>
+                @foreach ($targets as $t)
+                    <button type="button" data-send-to="{{ route('messages.send', $t->username) }}">
+                        <x-avatar :user="$t" size="lg" /><span>{{ $t->username }}</span>
+                    </button>
+                @endforeach
+            </div>
+        @endif
+    @endauth
     <div class="share-grid">
         <button type="button" data-share="copy"><span class="share-ic" style="background:#52525B"><x-icon name="link" /></span>Copy link</button>
         <button type="button" data-share="whatsapp"><span class="share-ic" style="background:#25D366"><x-icon name="message" /></span>WhatsApp</button>
@@ -31,5 +43,10 @@
         <button type="button" data-share="telegram"><span class="share-ic" style="background:#229ED9"><x-icon name="send" /></span>Telegram</button>
         <button type="button" data-share="email"><span class="share-ic" style="background:#EA4335"><x-icon name="mail" /></span>Email</button>
         <button type="button" data-share="more"><span class="share-ic" style="background:#71717A"><x-icon name="more" /></span>More</button>
+    </div>
+    <div class="share-grid share-create" data-video-only>
+        <button type="button" data-share="duet"><span class="share-ic share-ic-ghost"><x-icon name="duet" /></span>Duet</button>
+        <button type="button" data-share="stitch"><span class="share-ic share-ic-ghost"><x-icon name="stitch" /></span>Stitch</button>
+        <button type="button" data-share="sound"><span class="share-ic share-ic-ghost"><x-icon name="music" /></span>Use sound</button>
     </div>
 </section>

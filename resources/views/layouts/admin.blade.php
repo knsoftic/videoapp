@@ -9,6 +9,7 @@
     <title>@yield('title') · Admin · {{ $brand['app_name'] }}</title>
     <link rel="icon" href="{{ pwa_icon('192') }}" type="image/png">
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/features.css') }}?v={{ filemtime(public_path('css/features.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/admin.css') }}?v={{ filemtime(public_path('css/admin.css')) }}">
     <style>
         :root {
@@ -25,6 +26,8 @@
         ['admin.users.index', 'Users', 'users', 'admin.users.*'],
         ['admin.videos.index', 'Videos', 'video', 'admin.videos.*'],
         ['admin.comments.index', 'Comments', 'comment', 'admin.comments.*'],
+        ['admin.sounds.index', 'Sounds', 'music', 'admin.sounds.*'],
+        ['admin.live.index', 'LIVE', 'live', 'admin.live.*'],
         ['admin.settings', 'Settings', 'palette', 'admin.settings*'],
     ];
 @endphp

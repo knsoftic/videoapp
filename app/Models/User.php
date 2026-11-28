@@ -94,6 +94,22 @@ class User extends Authenticatable
         return $this->activities()->whereNull('read_at')->count();
     }
 
+    public function unreadMessages(): int
+    {
+        return Message::whereIn('conversation_id', Conversation::for($this)->select('id'))
+            ->where('sender_id', '!=', $this->id)->whereNull('read_at')->count();
+    }
+
+    /** People to offer in "Send to" when sharing: recent chats, then people you follow */
+    public function shareTargets(int $limit = 10)
+    {
+        $chatIds = Conversation::for($this)->whereNotNull('last_message_at')->orderByDesc('last_message_at')->limit($limit)->get()
+            ->map(fn ($c) => $c->user_one_id === $this->id ? $c->user_two_id : $c->user_one_id)->all();
+        $ids = array_slice(array_unique(array_merge($chatIds, $this->following()->limit($limit)->pluck('users.id')->all())), 0, $limit);
+
+        return User::whereIn('id', $ids)->where('is_banned', false)->get()->sortBy(fn ($u) => array_search($u->id, $ids))->values();
+    }
+
     public function initial(): string
     {
         return mb_strtoupper(mb_substr($this->name, 0, 1));

@@ -38,11 +38,11 @@ class FeedController extends Controller
     /** One video, followed by more from the same creator */
     public function show(Request $request, Video $video)
     {
-        $video->load('user');
+        $video->load(['user', 'sound', 'remixOf.user']);
         $viewer = $request->user();
         abort_unless($video->isPublished() || ($viewer && ($viewer->id === $video->user_id || $viewer->is_admin)), 404);
 
-        $more = Video::published()->with('user')->where('user_id', $video->user_id)
+        $more = Video::published()->with(['user', 'sound', 'remixOf.user'])->where('user_id', $video->user_id)
             ->whereKeyNot($video->id)->latest('id')->limit(30)->get();
         $videos = collect([$video])->concat($more)->all();
 
@@ -69,7 +69,7 @@ class FeedController extends Controller
 
     private function query(string $tab, ?User $user)
     {
-        $q = Video::published()->with('user')->latest('id');
+        $q = Video::published()->with(['user', 'sound', 'remixOf.user'])->latest('id');
         if ($tab === 'following') {
             $q->whereIn('user_id', DB::table('follows')->where('follower_id', $user?->id ?? 0)->select('following_id'));
         }

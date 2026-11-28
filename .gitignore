@@ -28,3 +28,6 @@ Thumbs.db
 
 # aaPanel per-site PHP settings (written by deploy-aapanel.sh)
 /public/.user.ini
+
+# Android app signing key from PWABuilder - keep private, back it up (needed for app updates)
+/android-signing

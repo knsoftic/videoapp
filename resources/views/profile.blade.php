@@ -13,6 +13,10 @@
         <div class="profile-head">
             <x-avatar :user="$user" size="xl" />
             <div class="profile-info">
+                @php $onAir = \App\Models\Live::onAir()->where('user_id', $user->id)->latest('id')->first(); @endphp
+                @if ($onAir)
+                    <a href="{{ route('live.show', $onAir) }}" class="live-pill live-pill-link">LIVE now</a>
+                @endif
                 <h1>{{ $user->username }}</h1>
                 <div class="profile-name">{{ $user->name }}</div>
 
@@ -37,6 +41,9 @@
                                 data-url="{{ route('users.follow', $user) }}" data-user="{{ $user->id }}">
                             <span class="when-off">Follow</span><span class="when-on">Following</span>
                         </button>
+                        @if (setting('messages_enabled') !== '0')
+                            <a href="{{ auth()->check() ? route('messages.show', $user->username) : route('login') }}" class="btn btn-ghost btn-sm"><x-icon name="message" :size="17" /> Message</a>
+                        @endif
                     @endif
                     <button type="button" class="btn btn-ghost btn-sm" data-share-link="{{ route('profile.show', $user->username) }}" data-share-title="{{ $user->name }}" aria-label="Share profile"><x-icon name="share" :size="17" /></button>
                 </div>

@@ -21,7 +21,7 @@
         </button>
 
         @if ($brand['android_url'])
-            <a href="{{ $brand['android_url'] }}" class="btn btn-ghost btn-block" download>
+            <a href="{{ url($brand['android_url']) }}" class="btn btn-ghost btn-block" download>
                 <x-icon name="phone" :size="20" /> Download Android APK
             </a>
         @endif

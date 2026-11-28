@@ -11,18 +11,28 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Video extends Model
 {
     protected $fillable = [
-        'user_id', 'caption', 'path', 'thumbnail_path', 'mime', 'size', 'original_size', 'status',
-        'process_error', 'duration', 'width', 'height', 'is_hidden',
+        'user_id', 'sound_id', 'caption', 'path', 'thumbnail_path', 'mime', 'size', 'original_size', 'status',
+        'process_error', 'edit', 'duration', 'width', 'height', 'is_hidden', 'remix_type', 'remix_of_id',
     ];
 
     protected function casts(): array
     {
-        return ['is_hidden' => 'boolean'];
+        return ['is_hidden' => 'boolean', 'edit' => 'array'];
     }
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function sound(): BelongsTo
+    {
+        return $this->belongsTo(Sound::class);
+    }
+
+    public function remixOf(): BelongsTo
+    {
+        return $this->belongsTo(Video::class, 'remix_of_id');
     }
 
     public function comments(): HasMany

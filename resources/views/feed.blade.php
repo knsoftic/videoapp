@@ -10,7 +10,11 @@
             <a href="{{ $backUrl }}" class="icon-btn icon-btn-glass" aria-label="Back"><x-icon name="arrow-left" /></a>
             <div class="feed-tabs"><span class="active">{{ $backTitle }}</span></div>
         @else
-            <a href="{{ route('app') }}" class="icon-btn icon-btn-glass hide-in-app" aria-label="Get the app"><x-icon name="phone" :size="20" /></a>
+            @if (setting('live_mode') !== 'off')
+                <a href="{{ route('live.index') }}" class="live-pill live-pill-link {{ \App\Models\Live::onAir()->exists() ? 'is-on' : '' }}" aria-label="LIVE">LIVE</a>
+            @else
+                <a href="{{ route('app') }}" class="icon-btn icon-btn-glass hide-in-app" aria-label="Get the app"><x-icon name="phone" :size="20" /></a>
+            @endif
             <nav class="feed-tabs">
                 <a href="{{ route('following') }}" class="{{ $tab === 'following' ? 'active' : '' }}">Following</a>
                 <a href="{{ route('home') }}" class="{{ $tab === 'foryou' ? 'active' : '' }}">For You</a>

@@ -63,6 +63,36 @@
                     <span><strong>Allow new sign-ups</strong><br><small class="hint">Turn off to stop new accounts being created.</small></span>
                     <input type="checkbox" name="registration_open" value="1" @checked($b['registration_open'] !== '0')>
                 </label>
+                <label class="switch">
+                    <span><strong>Direct messages</strong><br><small class="hint">Let people chat privately and send videos to each other.</small></span>
+                    <input type="checkbox" name="messages_enabled" value="1" @checked($b['messages_enabled'] !== '0')>
+                </label>
+            </div>
+
+            <div class="adm-card" id="live">
+                <h2>LIVE streaming</h2>
+                <div class="theme-pick live-modes">
+                    <label><input type="radio" name="live_mode" value="off" @checked($b['live_mode'] === 'off')> Off</label>
+                    <label><input type="radio" name="live_mode" value="p2p" @checked($b['live_mode'] === 'p2p')> Free</label>
+                    <label><input type="radio" name="live_mode" value="livekit" @checked($b['live_mode'] === 'livekit')> LiveKit</label>
+                </div>
+                <p class="hint" style="margin: 10px 0 16px">
+                    <b>Free</b>: no account needed, video goes straight from the streamer's phone to viewers. Best for about 5-10 viewers; on some mobile networks it needs a TURN server (below).<br>
+                    <b>LiveKit</b>: any number of viewers, works on all networks. Create a free project at livekit.io, then copy the URL, API key and secret from Project Settings &gt; Keys.
+                </p>
+                <div class="field"><label for="livekit_url">LiveKit URL</label><input id="livekit_url" name="livekit_url" class="input" value="{{ old('livekit_url', $b['livekit_url']) }}" placeholder="wss://your-project.livekit.cloud"></div>
+                <div class="color-row">
+                    <div class="field"><label for="livekit_key">API key</label><input id="livekit_key" name="livekit_key" class="input" value="{{ old('livekit_key', $b['livekit_key']) }}" autocomplete="off"></div>
+                    <div class="field"><label for="livekit_secret">API secret</label><input id="livekit_secret" name="livekit_secret" type="password" class="input" placeholder="{{ $b['livekit_secret'] ? 'Saved - type to replace' : '' }}" autocomplete="new-password"></div>
+                </div>
+                <details class="adv">
+                    <summary>TURN server for Free mode (optional)</summary>
+                    <div class="field"><label for="turn_url">TURN URL</label><input id="turn_url" name="turn_url" class="input" value="{{ old('turn_url', $b['turn_url']) }}" placeholder="turn:turn.example.com:3478"></div>
+                    <div class="color-row">
+                        <div class="field"><label for="turn_username">Username</label><input id="turn_username" name="turn_username" class="input" value="{{ old('turn_username', $b['turn_username']) }}" autocomplete="off"></div>
+                        <div class="field"><label for="turn_credential">Password</label><input id="turn_credential" name="turn_credential" type="password" class="input" placeholder="{{ $b['turn_credential'] ? 'Saved - type to replace' : '' }}" autocomplete="new-password"></div>
+                    </div>
+                </details>
             </div>
 
             <button type="submit" class="btn btn-primary btn-block">Save settings</button>

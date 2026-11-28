@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.hunario.app",
+        "sha256_cert_fingerprints": ["64:71:28:85:05:75:CA:89:A0:D2:AF:F8:66:11:28:CC:B6:F8:69:69:52:43:A8:68:24:29:60:C3:AF:93:6E:5B"]
+      }
+    }]

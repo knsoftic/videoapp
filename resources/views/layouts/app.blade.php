@@ -15,6 +15,7 @@
     <link rel="icon" href="{{ pwa_icon('192') }}" type="image/png">
     <link rel="apple-touch-icon" href="{{ pwa_icon('192') }}">
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/features.css') }}?v={{ filemtime(public_path('css/features.css')) }}">
     <style>
         :root {
             --accent: {{ $brand['color_primary'] }};
@@ -26,11 +27,14 @@
 </head>
 @php
     $me = auth()->user();
-    $unread = $me ? $me->unreadCount() : 0;
+    $msgOn = setting('messages_enabled') !== '0';
+    $liveOn = setting('live_mode') !== 'off';
+    $unread = $me ? $me->unreadCount() + ($msgOn ? $me->unreadMessages() : 0) : 0;
     $onHome = request()->routeIs('home', 'videos.show');
     $onFollowing = request()->routeIs('following');
     $onDiscover = request()->routeIs('discover', 'tag');
-    $onInbox = request()->routeIs('inbox');
+    $onInbox = request()->routeIs('inbox', 'messages.*');
+    $onLive = request()->routeIs('live.*');
     $onUpload = request()->routeIs('videos.create');
     $onProfile = $me && request()->routeIs('profile.show', 'profile.edit') && (request()->route('username') === $me->username || request()->routeIs('profile.edit'));
 @endphp
@@ -67,9 +71,15 @@
             <a href="{{ route('home') }}" class="side-link {{ $onHome ? 'active' : '' }}"><x-icon name="home" /> For You</a>
             <a href="{{ route('following') }}" class="side-link {{ $onFollowing ? 'active' : '' }}"><x-icon name="users" /> Following</a>
             <a href="{{ route('discover') }}" class="side-link {{ $onDiscover ? 'active' : '' }}"><x-icon name="compass" /> Discover</a>
+            @if ($liveOn)
+                <a href="{{ route('live.index') }}" class="side-link {{ $onLive ? 'active' : '' }}"><x-icon name="live" /> LIVE</a>
+            @endif
             <a href="{{ route('videos.create') }}" class="side-link {{ $onUpload ? 'active' : '' }}"><x-icon name="upload" /> Upload</a>
             @auth
                 <a href="{{ route('inbox') }}" class="side-link {{ $onInbox ? 'active' : '' }}"><x-icon name="bell" /> Inbox @if ($unread)<span class="side-badge">{{ $unread }}</span>@endif</a>
+                @if ($msgOn)
+                    <a href="{{ route('messages.index') }}" class="side-link {{ request()->routeIs('messages.*') ? 'active' : '' }}"><x-icon name="message" /> Messages</a>
+                @endif
                 <a href="{{ route('me') }}" class="side-link {{ $onProfile ? 'active' : '' }}"><x-icon name="user" /> Profile</a>
                 @if ($me->is_admin)
                     <a href="{{ route('admin.dashboard') }}" class="side-link"><x-icon name="shield" /> Admin panel</a>

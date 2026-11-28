@@ -15,6 +15,9 @@
              data-share-url="{{ route('videos.share', $video) }}"
              data-comments-url="{{ route('comments.index', $video) }}"
              data-comment-post="{{ route('comments.store', $video) }}"
+             data-duet-url="{{ route('remix.create', ['duet', $video]) }}"
+             data-stitch-url="{{ route('remix.create', ['stitch', $video]) }}"
+             @if ($video->sound_id) data-sound-url="{{ route('videos.create', ['sound' => $video->sound_id]) }}" @endif
              @if ($video->status === 'processing' && $isMe) data-status-url="{{ route('videos.status', $video) }}" @endif
              data-title="{{ \Illuminate\Support\Str::limit($video->caption ?: '@'.$owner->username, 80) }}">
         <div class="reel-stage">
@@ -43,10 +46,20 @@
 
             <div class="reel-info">
                 <a class="reel-user" href="{{ route('profile.show', $owner->username) }}">{{ '@'.$owner->username }}</a>
+                @if ($video->remix_type && $video->remixOf)
+                    <a class="reel-remix" href="{{ route('videos.show', $video->remixOf) }}">
+                        {{ $video->remix_type === 'duet' ? 'Duet' : 'Stitch' }} with {{ '@'.$video->remixOf->user->username }}
+                    </a>
+                @endif
                 @if ($video->caption)
                     <p class="reel-caption" data-action="caption">{{ caption_html($video->caption) }}</p>
                 @endif
                 <div class="reel-time">{{ $video->created_at->diffForHumans() }}</div>
+                @if ($video->sound)
+                    <a class="reel-sound" href="{{ route('sounds.show', $video->sound) }}">
+                        <x-icon name="music" :size="14" /><span class="marquee"><span>{{ $video->sound->label() }}</span></span>
+                    </a>
+                @endif
             </div>
 
             <div class="reel-progress"><span></span></div>
@@ -82,6 +95,15 @@
                 <span class="act-icon"><x-icon name="share" :size="28" /></span>
                 <span class="act-count" data-count="shares" data-n="{{ $video->shares_count }}">{{ fmt_count($video->shares_count) }}</span>
             </button>
+            @if ($video->sound)
+                <a class="sound-disc" href="{{ route('sounds.show', $video->sound) }}" aria-label="Sound: {{ $video->sound->label() }}">
+                    @if ($video->sound->user)
+                        <x-avatar :user="$video->sound->user" size="sm" />
+                    @else
+                        <span class="disc-note"><x-icon name="music" :size="15" /></span>
+                    @endif
+                </a>
+            @endif
         </div>
     </section>
 @endforeach

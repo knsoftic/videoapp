@@ -131,13 +131,32 @@
         const sheet = $('#share-sheet');
         if (!sheet) { nativeShare(ctx); return; }
         shareCtx = ctx;
+        sheet.classList.toggle('no-video', !ctx.videoId);
+        const soundBtn = $('[data-share="sound"]', sheet);
+        if (soundBtn) soundBtn.hidden = !ctx.soundUrl;
+        $$('[data-send-to].sent', sheet).forEach((b) => b.classList.remove('sent'));
         openSheet(sheet);
     }
     const shareSheet = $('#share-sheet');
     if (shareSheet) {
         shareSheet.addEventListener('click', async (e) => {
+            const to = e.target.closest('[data-send-to]');
+            if (to && shareCtx && shareCtx.videoId) {
+                if (!requireLogin()) return;
+                try {
+                    await api(to.dataset.sendTo, 'POST', { video_id: Number(shareCtx.videoId) });
+                    to.classList.add('sent');
+                    toast('Sent');
+                } catch (err) { /* toast shown */ }
+                return;
+            }
             const b = e.target.closest('[data-share]');
             if (!b || !shareCtx) return;
+            if (['duet', 'stitch', 'sound'].includes(b.dataset.share)) {
+                if (!requireLogin()) return;
+                window.location.href = shareCtx[b.dataset.share + 'Url'];
+                return;
+            }
             const u = encodeURIComponent(shareCtx.url);
             const t = encodeURIComponent(shareCtx.title || '');
             const targets = {
@@ -456,6 +475,10 @@
                         url: reel.dataset.url,
                         title: reel.dataset.title,
                         countUrl: reel.dataset.shareUrl,
+                        videoId: reel.dataset.id,
+                        duetUrl: reel.dataset.duetUrl,
+                        stitchUrl: reel.dataset.stitchUrl,
+                        soundUrl: reel.dataset.soundUrl,
                         onCount: (n) => setCount(reel, 'shares', n),
                     });
                     break;
@@ -627,6 +650,81 @@
     });
     if (body.classList.contains('in-app')) $$('[data-installed-note]').forEach((n) => { n.hidden = false; });
 
+    /* ---------- direct messages (chat page) ---------- */
+    function initChat() {
+        const chat = $('.chat');
+        if (!chat) return;
+        const list = $('#chat-body');
+        const form = $('#chat-form');
+        const seen = $('#chat-seen');
+        let last = Number(chat.dataset.last) || 0;
+        let pollUrl = chat.dataset.poll;
+        let timer = null;
+        const down = () => { list.scrollTop = list.scrollHeight; };
+        function add(html) {
+            const holder = document.createElement('div');
+            holder.innerHTML = html;
+            Array.from(holder.children).forEach((el) => {
+                const id = Number(el.dataset.id);
+                if (list.querySelector(`[data-id="${id}"]`)) return;
+                list.appendChild(el);
+                last = Math.max(last, id);
+            });
+            const intro = $('.chat-intro', list);
+            if (intro) intro.remove();
+            down();
+        }
+        function startPoll() {
+            clearInterval(timer);
+            timer = setInterval(async () => {
+                if (document.hidden || !pollUrl) return;
+                try {
+                    const res = await fetch(`${pollUrl}?after=${last}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+                    const d = await res.json();
+                    if (d.html) add(d.html);
+                    last = Math.max(last, d.last || 0);
+                    const lastRow = list.querySelector('.bubble-row:last-child');
+                    seen.hidden = !(d.seen && lastRow && lastRow.classList.contains('mine'));
+                } catch (e) { /* retry */ }
+            }, 3000);
+        }
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const input = form.querySelector('input');
+            const text = input.value.trim();
+            if (!text) return;
+            input.value = '';
+            try {
+                const d = await api(chat.dataset.send, 'POST', { body: text });
+                add(d.html);
+                seen.hidden = true;
+                if (!pollUrl) { pollUrl = d.poll; startPoll(); }
+            } catch (err) { input.value = text; }
+            input.focus();
+        });
+        down();
+        if (pollUrl) startPoll();
+    }
+
+    /* ---------- sound previews (sound page, admin) ---------- */
+    const previewAudio = new Audio();
+    let previewBtn = null;
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-sound-preview]');
+        if (!btn) return;
+        if (previewBtn === btn && !previewAudio.paused) { previewAudio.pause(); btn.classList.remove('is-playing'); return; }
+        $$('[data-sound-preview].is-playing').forEach((b) => b.classList.remove('is-playing'));
+        previewAudio.src = btn.dataset.soundPreview;
+        previewAudio.play().catch(() => {});
+        previewBtn = btn;
+        btn.classList.add('is-playing');
+    });
+    previewAudio.addEventListener('ended', () => { if (previewBtn) previewBtn.classList.remove('is-playing'); });
+
+    // Shared helpers for editor.js, remix.js and live.js
+    window.Scrollix = { $, $$, api, toast, fmt, openSheet, closeSheet, requireLogin, isAuthed };
+
     initFeed();
     initUpload();
+    initChat();
 })();

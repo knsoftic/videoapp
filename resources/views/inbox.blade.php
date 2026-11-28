@@ -7,6 +7,13 @@
 
     <div class="narrow-page">
         <h1 class="page-title">Inbox</h1>
+        @if (setting('messages_enabled') !== '0')
+            @php $unreadMsgs = auth()->user()->unreadMessages(); @endphp
+            <nav class="tabs-line tabs-left inbox-tabs">
+                <a href="{{ route('inbox') }}" class="tab active">Activity</a>
+                <a href="{{ route('messages.index') }}" class="tab">Messages @if ($unreadMsgs)<span class="side-badge">{{ $unreadMsgs }}</span>@endif</a>
+            </nav>
+        @endif
 
         @forelse ($items as $item)
             @php $actor = $item->actor; @endphp
@@ -20,6 +27,8 @@
                         commented: <span class="notice-quote">{{ $item->body }}</span>
                     @elseif ($item->type === 'follow')
                         started following you.
+                    @elseif ($item->type === 'live')
+                        is <a href="{{ route('live.index') }}" class="live-inline">LIVE</a>: <span class="notice-quote">{{ $item->body }}</span>
                     @endif
                     <small>{{ $item->updated_at->diffForHumans(null, true, true) }}</small>
                 </div>
