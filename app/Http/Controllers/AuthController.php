@@ -16,6 +16,10 @@ class AuthController extends Controller
 
     public function register(Request $request)
     {
+        if (setting('registration_open') === '0') {
+            return back()->withErrors(['email' => 'New sign-ups are closed right now.'])->withInput();
+        }
+
         $request->merge(['username' => strtolower(ltrim((string) $request->input('username'), '@'))]);
 
         $data = $request->validate([
@@ -55,6 +59,12 @@ class AuthController extends Controller
             return back()
                 ->withErrors(['login' => 'Wrong email/username or password.'])
                 ->onlyInput('login');
+        }
+
+        if (Auth::user()->is_banned) {
+            Auth::logout();
+
+            return back()->withErrors(['login' => 'This account has been suspended.'])->onlyInput('login');
         }
 
         $request->session()->regenerate();

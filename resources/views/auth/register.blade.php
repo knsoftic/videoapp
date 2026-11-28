@@ -11,7 +11,7 @@
             <div class="auth-head">
                 <div class="auth-logo"><x-icon name="play" :size="30" /></div>
                 <h1>Create account</h1>
-                <p>Join {{ config('app.name') }} and start sharing videos</p>
+                <p>Join {{ setting('app_name') }} and start sharing videos</p>
             </div>
 
             <form method="POST" action="{{ route('register') }}" novalidate>

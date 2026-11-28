@@ -13,7 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->alias(['admin' => \App\Http\Middleware\EnsureAdmin::class]);
+        $middleware->web(append: [\App\Http\Middleware\LogoutBanned::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Upload bigger than PHP's post_max_size: show a friendly message instead of an error page.

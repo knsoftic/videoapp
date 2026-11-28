@@ -4,9 +4,11 @@ namespace App\Models;
 
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 
 class User extends Authenticatable
 {
@@ -18,6 +20,8 @@ class User extends Authenticatable
         'username',
         'email',
         'password',
+        'bio',
+        'avatar_path',
     ];
 
     protected $hidden = [
@@ -30,6 +34,8 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_admin' => 'boolean',
+            'is_banned' => 'boolean',
         ];
     }
 
@@ -38,17 +44,70 @@ class User extends Authenticatable
         return $this->hasMany(Video::class);
     }
 
-    /** First letter of the name, used for the round avatar. */
+    public function comments(): HasMany
+    {
+        return $this->hasMany(Comment::class);
+    }
+
+    /** People who follow this user */
+    public function followers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'follows', 'following_id', 'follower_id')->withTimestamps();
+    }
+
+    /** People this user follows */
+    public function following(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'follows', 'follower_id', 'following_id')->withTimestamps();
+    }
+
+    public function likedVideos(): BelongsToMany
+    {
+        return $this->belongsToMany(Video::class, 'likes')->withTimestamps();
+    }
+
+    public function bookmarkedVideos(): BelongsToMany
+    {
+        return $this->belongsToMany(Video::class, 'bookmarks')->withTimestamps();
+    }
+
+    public function activities(): HasMany
+    {
+        return $this->hasMany(Activity::class);
+    }
+
+    public function isFollowing(User|int $user): bool
+    {
+        $id = $user instanceof User ? $user->id : $user;
+
+        return DB::table('follows')->where('follower_id', $this->id)->where('following_id', $id)->exists();
+    }
+
+    /** Total likes on all of this user's videos */
+    public function likesReceived(): int
+    {
+        return (int) $this->videos()->sum('likes_count');
+    }
+
+    public function unreadCount(): int
+    {
+        return $this->activities()->whereNull('read_at')->count();
+    }
+
     public function initial(): string
     {
         return mb_strtoupper(mb_substr($this->name, 0, 1));
     }
 
-    /** A stable avatar colour picked from the user id. */
     public function avatarColor(): string
     {
         $colors = ['#7B61FF', '#FF6B6B', '#1FB6A6', '#F5A524', '#3B82F6', '#E05AD1', '#22C55E', '#F97316'];
 
         return $colors[$this->id % count($colors)];
+    }
+
+    public function avatarUrl(): ?string
+    {
+        return $this->avatar_path ? asset('storage/'.$this->avatar_path) : null;
     }
 }

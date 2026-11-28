@@ -7,16 +7,44 @@ A short-video app built with Laravel 12. People can create an account, log in, u
 
 ## Features
 
-- Sign up (name, username, email, password) and log in with email or username
-- Upload videos (MP4, MOV, WEBM, up to 100 MB) with a preview, caption and progress bar
-- Vertical scroll feed with autoplay, tap to pause, sound on/off, share link and infinite loading
-- Profile page with a grid of the user's videos, and delete for your own videos
+- Sign up / log in (email or username), edit profile with photo and bio
+- **For You** and **Following** feeds: full-screen vertical videos, autoplay, tap to pause, double-tap to like, infinite scroll
+- Side buttons on every video: **follow**, **like**, **views**, **comments**, **favorites**, **share** (WhatsApp, Facebook, X, Telegram, email, copy link)
+- Comments in a bottom sheet, #hashtags and @mentions become links
+- Discover: search people, videos and hashtags, trending hashtags, popular videos, creators to follow
+- Inbox: notifications for likes, comments and new followers
+- Profiles with Following / Followers / Likes counts and Videos, Favorites and Liked tabs
+- **Video compression** with ffmpeg: H.264 MP4, shorter side 720px, max 30 fps, fast-start, thumbnail. Uploads usually get 70-90% smaller. Runs in a background queue.
+- **Admin panel** (`/admin`): dashboard with totals and a 14-day chart, storage saved by compression, users (followers, likes, views, suspend, make admin, delete), videos (hide, delete, who liked/saved, comments), comments, and settings for the product name, tagline, colour scheme, dark/light theme, sign-ups and an optional APK link
+- **Installable app (PWA)**: on Android/iPhone the site installs to the home screen and opens full screen. It always loads the live website, so changes show in the app at once. `/app` explains how to install.
 
 ## Requirements
 
-- PHP 8.2+ with `fileinfo` and `pdo_mysql`
+- PHP 8.2+ with `fileinfo`, `pdo_mysql` (and `gd` for app icons and profile photos)
 - Composer
 - MySQL or MariaDB (XAMPP works)
+- ffmpeg with libx264 for compression (optional; without it videos are kept as uploaded)
+
+## Admin
+
+Make someone an admin (or create an admin account):
+
+```bash
+php artisan scrollix:admin someone@example.com
+ADMIN_PASSWORD='a-strong-password' php artisan scrollix:admin admin@example.com
+```
+
+The aaPanel deploy script asks for an admin email the first time.
+
+## Background worker (compression)
+
+Uploads are compressed by the queue worker. The aaPanel deploy script adds a cron job that runs it every minute. On other servers run:
+
+```bash
+php artisan queue:work --stop-when-empty
+```
+
+every minute (cron), or keep `php artisan queue:work` running with supervisor. For local development you can set `QUEUE_CONNECTION=sync` in `.env` so videos are compressed during the upload.
 
 ## Setup
 

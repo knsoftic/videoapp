@@ -65,20 +65,57 @@ END { if (inb) printf "%s", buf }'
 printf "\n${C_G}Scrollix deploy  ->  %s  (%s)${C_0}\n" "$DOMAIN" "$APP_DIR"
 
 # ---------------------------------------------------------------------
-step "1/8  Zaroori tools (git, curl, unzip)"
+step "1/9  Zaroori tools (git, curl, unzip, xz)"
+pkg_install() {  # pkg_install apt-name yum-name ...  (pairs)
+    local apt=() yum=()
+    while [ $# -gt 1 ]; do apt+=("$1"); yum+=("$2"); shift 2; done
+    if command -v apt-get >/dev/null 2>&1; then apt-get update -qq >/dev/null 2>&1 || true; apt-get install -y -qq "${apt[@]}"
+    elif command -v dnf >/dev/null 2>&1; then dnf install -y -q "${yum[@]}"
+    elif command -v yum >/dev/null 2>&1; then yum install -y -q "${yum[@]}"
+    else return 1; fi
+}
 need=()
-for t in git curl unzip; do command -v "$t" >/dev/null 2>&1 || need+=("$t"); done
+for t in git curl unzip; do command -v "$t" >/dev/null 2>&1 || need+=("$t" "$t"); done
+command -v xz >/dev/null 2>&1 || need+=(xz-utils xz)
 if [ ${#need[@]} -gt 0 ]; then
     warn "Install ho raha hai: ${need[*]}"
-    if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq "${need[@]}"
-    elif command -v dnf >/dev/null 2>&1; then dnf install -y -q "${need[@]}"
-    elif command -v yum >/dev/null 2>&1; then yum install -y -q "${need[@]}"
-    else die "Ye tools install kijiye: ${need[*]}"; fi
+    pkg_install "${need[@]}" || die "Ye tools install kijiye: git curl unzip xz"
 fi
 ok "Tools ready"
 
 # ---------------------------------------------------------------------
-step "2/8  PHP 8.2+ dhoondh raha hoon"
+step "2/9  ffmpeg (video compression)"
+has_x264() { [ -n "$1" ] && "$1" -hide_banner -encoders 2>/dev/null | grep -q libx264; }
+FFMPEG_BIN="$(command -v ffmpeg 2>/dev/null || true)"
+if ! has_x264 "$FFMPEG_BIN" && command -v apt-get >/dev/null 2>&1; then
+    warn "ffmpeg install ho raha hai (apt)..."
+    apt-get install -y -qq ffmpeg >/dev/null 2>&1 || true
+    FFMPEG_BIN="$(command -v ffmpeg 2>/dev/null || true)"
+fi
+if ! has_x264 "$FFMPEG_BIN"; then
+    # Static build (works on any Linux, includes libx264)
+    case "$(uname -m)" in x86_64|amd64) FF_ARCH=amd64 ;; aarch64|arm64) FF_ARCH=arm64 ;; *) FF_ARCH="" ;; esac
+    if [ -n "$FF_ARCH" ]; then
+        warn "ffmpeg static build download ho raha hai (~40 MB)..."
+        rm -rf /tmp/scrollix-ffmpeg && mkdir -p /tmp/scrollix-ffmpeg
+        if curl -fsSL "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-$FF_ARCH-static.tar.xz" -o /tmp/scrollix-ffmpeg/ff.tar.xz \
+            && tar -xJf /tmp/scrollix-ffmpeg/ff.tar.xz -C /tmp/scrollix-ffmpeg --strip-components=1; then
+            install -m 755 /tmp/scrollix-ffmpeg/ffmpeg /usr/local/bin/ffmpeg
+            install -m 755 /tmp/scrollix-ffmpeg/ffprobe /usr/local/bin/ffprobe 2>/dev/null || true
+            FFMPEG_BIN=/usr/local/bin/ffmpeg
+        fi
+        rm -rf /tmp/scrollix-ffmpeg
+    fi
+fi
+if has_x264 "$FFMPEG_BIN"; then
+    ok "ffmpeg ready ($FFMPEG_BIN) - uploads compress ho kar save hongi"
+else
+    FFMPEG_BIN=""
+    warn "ffmpeg nahi laga - videos bina compression ke save hongi (site phir bhi chalegi)."
+fi
+
+# ---------------------------------------------------------------------
+step "3/9  PHP 8.2+ dhoondh raha hoon"
 NGINX_VHOST="/www/server/panel/vhost/nginx/$DOMAIN.conf"
 APACHE_VHOST="/www/server/panel/vhost/apache/$DOMAIN.conf"
 WEB=""
@@ -129,7 +166,7 @@ PHP=("$PHP_BIN" -d disable_functions= -d memory_limit=-1)
 ok "PHP $("$PHP_BIN" -r 'echo PHP_VERSION;')  ($PHP_BIN)"
 
 # ---------------------------------------------------------------------
-step "3/8  Code GitHub se download"
+step "4/9  Code GitHub se download"
 mkdir -p "$APP_DIR"
 if [ ! -d "$APP_DIR/.git" ]; then
     others="$(find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name index.html ! -name 404.html \
@@ -151,7 +188,7 @@ git reset -q --hard FETCH_HEAD
 ok "Code: $(git log -1 --format='%h  %s')"
 
 # ---------------------------------------------------------------------
-step "4/8  PHP packages (composer install)"
+step "5/9  PHP packages (composer install)"
 COMPOSER_PHAR="/tmp/composer-scrollix.phar"
 if [ ! -s "$COMPOSER_PHAR" ] || [ -n "$(find "$COMPOSER_PHAR" -mtime +30 2>/dev/null || true)" ]; then
     curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o "$COMPOSER_PHAR"
@@ -163,7 +200,7 @@ for c in config:clear route:clear view:clear event:clear; do "${PHP[@]}" artisan
 ok "Packages install ho gaye"
 
 # ---------------------------------------------------------------------
-step "5/8  Database"
+step "6/9  Database & admin"
 FRESH_ENV=0
 if [ ! -f .env ]; then cp .env.example .env; FRESH_ENV=1; fi
 
@@ -235,13 +272,32 @@ set_env APP_ENV production
 set_env APP_DEBUG false
 set_env LOG_LEVEL error
 set_env APP_URL "$SCHEME://$DOMAIN"
+set_env QUEUE_CONNECTION database
+set_env FFMPEG_PATH "${FFMPEG_BIN:-ffmpeg}"
 [ -n "$(get_env APP_KEY)" ] || "${PHP[@]}" artisan key:generate --force --no-interaction -q
 
 "${PHP[@]}" artisan migrate --force --no-interaction
 ok "Tables ready"
 
+# Admin panel account (only asked while no admin exists)
+if ! "${PHP[@]}" artisan scrollix:admin --check >/dev/null 2>&1; then
+    echo "  Admin panel ($DOMAIN/admin) ke liye admin account banaiye."
+    echo "  (Pehle se website par account hai to wahi email daaliye - use admin bana diya jaayega.)"
+    ask ADMIN_EMAIL "Admin email (Enter = baad mein)"
+    if [ -n "$ADMIN_EMAIL" ]; then
+        ask_secret ADMIN_PASS "Admin password (naye account ke liye, kam se kam 6 characters)"
+        if ADMIN_PASSWORD="$ADMIN_PASS" "${PHP[@]}" artisan scrollix:admin "$ADMIN_EMAIL"; then
+            ok "Admin ready: $ADMIN_EMAIL"
+        else
+            warn "Admin nahi bana. Baad mein: php artisan scrollix:admin aapki@email.com --password=..."
+        fi
+    else
+        warn "Admin baad mein bana sakte hain: is command ko dobara chalaiye."
+    fi
+fi
+
 # ---------------------------------------------------------------------
-step "6/8  Video storage + upload limit (100 MB)"
+step "7/9  Video storage + upload limit (100 MB)"
 mkdir -p storage/app/public/videos
 if [ -L public/storage ] || [ ! -e public/storage ]; then
     ln -sfn "$APP_DIR/storage/app/public" public/storage
@@ -259,15 +315,28 @@ EOF
 ok "Storage link + upload limit set"
 
 # ---------------------------------------------------------------------
-step "7/8  Cache + permissions"
+step "8/9  Cache, permissions, worker"
 "${PHP[@]}" artisan optimize --no-interaction -q
 if id "$WEB_USER" >/dev/null 2>&1; then chown -R "$WEB_USER:$WEB_USER" "$APP_DIR" 2>/dev/null || true; fi
 chmod -R ug+rwX storage bootstrap/cache
 chmod 640 .env
 ok "Ready"
 
+# Background worker: compresses new uploads (runs every minute as 'www', exits when there is nothing to do)
+CRON_FILE="/etc/cron.d/scrollix-${DOMAIN//./_}"
+RUN_AS="root"
+if id "$WEB_USER" >/dev/null 2>&1; then RUN_AS="$WEB_USER"; fi
+cat > "$CRON_FILE" <<EOF
+# Scrollix video compression queue for $DOMAIN (created by deploy-aapanel.sh)
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+* * * * * $RUN_AS cd $APP_DIR && flock -n /tmp/scrollix-queue-${DOMAIN//./_}.lock $PHP_BIN -d disable_functions= -d memory_limit=512M artisan queue:work --stop-when-empty --tries=2 --timeout=1700 >/dev/null 2>&1
+EOF
+chmod 644 "$CRON_FILE"
+ok "Compression worker on (har minute check karta hai)"
+
 # ---------------------------------------------------------------------
-step "8/8  Web server ($([ -n "$WEB" ] && echo "$WEB" || echo 'nahi mila'))"
+step "9/9  Web server ($([ -n "$WEB" ] && echo "$WEB" || echo 'nahi mila'))"
 STAMP="$(date +%Y%m%d%H%M%S)"
 MANUAL=0
 if [ "$WEB" = "nginx" ]; then

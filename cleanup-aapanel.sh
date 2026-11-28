@@ -381,6 +381,7 @@ for u in root www; do
 done
 CROND_FILES=()
 for f in /etc/cron.d/*; do
+    case "$(basename "$f")" in scrollix-*) continue ;; esac     # naye app ka apna compression worker
     if [ -f "$f" ] && grep -qF "${MATCH[@]}" "$f"; then CROND_FILES+=("$f"); fi
 done
 

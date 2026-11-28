@@ -11,7 +11,7 @@
             <div class="auth-head">
                 <div class="auth-logo"><x-icon name="play" :size="30" /></div>
                 <h1>Welcome back</h1>
-                <p>Log in to {{ config('app.name') }}</p>
+                <p>Log in to {{ setting('app_name') }}</p>
             </div>
 
             <form method="POST" action="{{ route('login') }}" novalidate>

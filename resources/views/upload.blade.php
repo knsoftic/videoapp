@@ -8,7 +8,7 @@
 
     <div class="upload">
         <h1 class="page-title">Upload video</h1>
-        <p class="page-sub">Post a vertical video to your profile.</p>
+        <p class="page-sub">Post a vertical video. We compress it automatically so it loads fast and uses less data.</p>
 
         <form id="upload-form" class="upload-grid" method="POST" action="{{ route('videos.store') }}" enctype="multipart/form-data" data-login="{{ route('login') }}">
             @csrf
@@ -19,7 +19,7 @@
                     <strong>Select a video</strong>
                     <small class="only-mobile">Tap to choose from your phone</small>
                     <small class="only-desktop">Drag &amp; drop here, or click to choose</small>
-                    <small>MP4, MOV or WEBM &middot; up to 100 MB</small>
+                    <small>MP4, MOV, WEBM &middot; up to {{ config('scrollix.max_upload_mb') }} MB &middot; auto-compressed</small>
                 </span>
                 <video id="preview" playsinline muted loop hidden></video>
             </label>
