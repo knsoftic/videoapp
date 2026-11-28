@@ -25,3 +25,6 @@ Thumbs.db
 
 # Claude Code local config
 /.claude
+
+# aaPanel per-site PHP settings (written by deploy-aapanel.sh)
+/public/.user.ini

@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# =====================================================================
+#  Scrollix - one-command install / update for aaPanel
+#
+#  aaPanel > Terminal mein (root) ye chalaiye:
+#    bash <(curl -fsSL https://raw.githubusercontent.com/knsoftic/videoapp/main/deploy-aapanel.sh)
+#
+#  Pehli baar: code download, composer, database, nginx/apache sab set karta hai.
+#  Baad mein:  wahi command dobara chalaiye -> site GitHub ke latest code par update.
+# =====================================================================
+
+set -Eeuo pipefail
+
+DOMAIN="${DOMAIN:-hunario.com}"
+APP_DIR="${APP_DIR:-/www/wwwroot/hunario.com}"
+REPO="${REPO:-https://github.com/knsoftic/videoapp.git}"
+BRANCH="${BRANCH:-main}"
+WEB_USER="www"
+REQ_EXT="ctype curl dom fileinfo mbstring openssl pdo_mysql tokenizer xml"
+
+C_G='\033[1;32m'; C_R='\033[1;31m'; C_Y='\033[1;33m'; C_B='\033[1;36m'; C_0='\033[0m'
+step() { printf "\n${C_B}==> %s${C_0}\n" "$*"; }
+ok()   { printf "${C_G}  OK  %s${C_0}\n" "$*"; }
+warn() { printf "${C_Y}  !!  %s${C_0}\n" "$*"; }
+die()  { printf "\n${C_R}  XX  %s${C_0}\n\n" "$*" >&2; exit 1; }
+trap 'die "Line $LINENO par command fail hui: $BASH_COMMAND"' ERR
+
+ask() {        # ask VAR "Question" [default]
+    local __v="$1" __q="$2" __d="${3:-}" __a=""
+    if [ -n "$__d" ]; then read -r -p "  $__q [$__d]: " __a </dev/tty || true; __a="${__a:-$__d}"
+    else read -r -p "  $__q: " __a </dev/tty || true; fi
+    printf -v "$__v" '%s' "$__a"
+}
+ask_secret() { # ask_secret VAR "Question"
+    local __v="$1" __q="$2" __a=""
+    read -r -s -p "  $__q: " __a </dev/tty || true; echo >/dev/tty 2>/dev/null || echo
+    printf -v "$__v" '%s' "$__a"
+}
+
+[ "$(id -u)" -eq 0 ] || die "Ye command root user se chalaiye (aaPanel ka Terminal root hota hai)."
+
+printf "\n${C_G}Scrollix deploy  ->  %s  (%s)${C_0}\n" "$DOMAIN" "$APP_DIR"
+
+# ---------------------------------------------------------------------
+step "1/8  Zaroori tools (git, curl, unzip)"
+need=()
+for t in git curl unzip; do command -v "$t" >/dev/null 2>&1 || need+=("$t"); done
+if [ ${#need[@]} -gt 0 ]; then
+    warn "Install ho raha hai: ${need[*]}"
+    if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq "${need[@]}"
+    elif command -v dnf >/dev/null 2>&1; then dnf install -y -q "${need[@]}"
+    elif command -v yum >/dev/null 2>&1; then yum install -y -q "${need[@]}"
+    else die "Ye tools install kijiye: ${need[*]}"; fi
+fi
+ok "Tools ready"
+
+# ---------------------------------------------------------------------
+step "2/8  PHP 8.2+ dhoondh raha hoon"
+NGINX_VHOST="/www/server/panel/vhost/nginx/$DOMAIN.conf"
+APACHE_VHOST="/www/server/panel/vhost/apache/$DOMAIN.conf"
+WEB=""
+if [ -f "$NGINX_VHOST" ] && [ -x /www/server/nginx/sbin/nginx ]; then WEB="nginx"
+elif [ -f "$APACHE_VHOST" ] && [ -x /www/server/apache/bin/apachectl ]; then WEB="apache"; fi
+
+SITE_PHP=""
+if [ "$WEB" = "nginx" ]; then
+    SITE_PHP="$(grep -oE 'enable-php-[0-9]+' "$NGINX_VHOST" | head -n1 | grep -oE '[0-9]+$' || true)"
+elif [ "$WEB" = "apache" ]; then
+    SITE_PHP="$(grep -oE 'php-cgi-[0-9]+\.sock' "$APACHE_VHOST" | head -n1 | grep -oE '[0-9]+' || true)"
+fi
+
+missing_ext() {
+    local mods m="" e
+    mods="$("$1" -m 2>/dev/null | tr 'A-Z' 'a-z' || true)"
+    for e in $REQ_EXT; do grep -qx "$e" <<<"$mods" || m="$m $e"; done
+    echo "${m# }"
+}
+
+candidates=()
+[ -n "$SITE_PHP" ] && candidates+=("/www/server/php/$SITE_PHP/bin/php")
+for v in 84 83 82; do candidates+=("/www/server/php/$v/bin/php"); done
+if command -v php >/dev/null 2>&1; then candidates+=("$(command -v php)"); fi
+
+PHP_BIN=""; NEAR_BIN=""; NEAR_MISSING=""
+for bin in "${candidates[@]}"; do
+    [ -x "$bin" ] || continue
+    "$bin" -r 'exit(PHP_VERSION_ID >= 80200 ? 0 : 1);' >/dev/null 2>&1 || continue
+    miss="$(missing_ext "$bin")"
+    if [ -z "$miss" ]; then PHP_BIN="$bin"; break; fi
+    if [ -z "$NEAR_BIN" ]; then NEAR_BIN="$bin"; NEAR_MISSING="$miss"; fi
+done
+
+if [ -z "$PHP_BIN" ]; then
+    if [ -n "$NEAR_BIN" ]; then
+        ver="$("$NEAR_BIN" -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
+        die "PHP $ver mein ye extensions nahi hain: $NEAR_MISSING
+      aaPanel > App Store > PHP-$ver > Setting > Install extensions se install kijiye,
+      phir ye command dobara chalaiye."
+    fi
+    die "PHP 8.2 ya naya nahi mila. aaPanel > App Store se PHP 8.3 install kijiye, phir dobara chalaiye."
+fi
+
+PHP_VER_NUM="$("$PHP_BIN" -r 'echo PHP_MAJOR_VERSION.PHP_MINOR_VERSION;')"
+# aaPanel CLI mein proc_open/putenv band hote hain - sirf in commands ke liye khol rahe hain.
+PHP=("$PHP_BIN" -d disable_functions= -d memory_limit=-1)
+ok "PHP $("$PHP_BIN" -r 'echo PHP_VERSION;')  ($PHP_BIN)"
+
+# ---------------------------------------------------------------------
+step "3/8  Code GitHub se download"
+mkdir -p "$APP_DIR"
+if [ ! -d "$APP_DIR/.git" ]; then
+    others="$(find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name index.html ! -name 404.html \
+        ! -name .user.ini ! -name .htaccess ! -name .well-known -printf '%f ' 2>/dev/null || true)"
+    if [ -n "$others" ]; then
+        warn "$APP_DIR mein pehle se files hain: $others"
+        ask confirm "In files ke upar app install karein? (y/N)"
+        case "$confirm" in y|Y|yes|YES) ;; *) die "Ruk gaya. Folder khaali karke dobara chalaiye." ;; esac
+    fi
+fi
+cd "$APP_DIR"
+git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$APP_DIR" \
+    || git config --global --add safe.directory "$APP_DIR"
+[ -d .git ] || { git init -q; git remote add origin "$REPO"; }
+git remote set-url origin "$REPO"
+git fetch -q --depth 1 origin "$BRANCH"
+git checkout -q -f -B "$BRANCH" FETCH_HEAD
+git reset -q --hard FETCH_HEAD
+ok "Code: $(git log -1 --format='%h  %s')"
+
+# ---------------------------------------------------------------------
+step "4/8  PHP packages (composer install)"
+COMPOSER_PHAR="/tmp/composer-scrollix.phar"
+if [ ! -s "$COMPOSER_PHAR" ] || [ -n "$(find "$COMPOSER_PHAR" -mtime +30 2>/dev/null || true)" ]; then
+    curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o "$COMPOSER_PHAR"
+fi
+COMPOSER_ALLOW_SUPERUSER=1 "${PHP[@]}" "$COMPOSER_PHAR" install \
+    --no-dev --optimize-autoloader --no-interaction --no-progress
+# Purane deploy ki cached settings hatao (database ki zarurat nahi)
+for c in config:clear route:clear view:clear event:clear; do "${PHP[@]}" artisan "$c" -q || true; done
+ok "Packages install ho gaye"
+
+# ---------------------------------------------------------------------
+step "5/8  Database"
+FRESH_ENV=0
+if [ ! -f .env ]; then cp .env.example .env; FRESH_ENV=1; fi
+
+set_env() {    # set_env KEY VALUE   (.env file mein likhta/badalta hai)
+    K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
+        $0 ~ ("^#? *" k "=") { if (!done) { print k "=" v; done = 1 } next }
+        { print }
+        END { if (!done) print k "=" v }' .env > .env.tmp
+    cat .env.tmp > .env && rm -f .env.tmp
+}
+get_env() {
+    grep -E "^$1=" .env | tail -n1 | cut -d= -f2- | sed -E "s/^['\"]//; s/['\"]\$//" || true
+}
+db_check() {   # db_check HOST NAME USER PASS
+    DBH="$1" DBN="$2" DBU="$3" DBP="$4" "${PHP[@]}" -r '
+        try {
+            new PDO("mysql:host=".getenv("DBH").";port=3306;dbname=".getenv("DBN"),
+                    getenv("DBU"), getenv("DBP"), [PDO::ATTR_TIMEOUT => 5]);
+        } catch (Throwable $e) { fwrite(STDERR, "      MySQL: ".$e->getMessage()."\n"); exit(1); }'
+}
+db_connect() { # tries 127.0.0.1 then localhost (socket); sets DB_HOST_OK
+    DB_HOST_OK=""
+    if db_check 127.0.0.1 "$1" "$2" "$3" 2>/dev/null; then DB_HOST_OK="127.0.0.1"; return 0; fi
+    if db_check localhost "$1" "$2" "$3"; then DB_HOST_OK="localhost"; return 0; fi
+    return 1
+}
+
+ASK_DB=1
+if [ "$FRESH_ENV" -eq 0 ]; then
+    CUR_DB="$(get_env DB_DATABASE)"
+    if [ -n "$CUR_DB" ] && db_connect "$CUR_DB" "$(get_env DB_USERNAME)" "$(get_env DB_PASSWORD)" 2>/dev/null; then
+        ask keep "Database '$CUR_DB' pehle se set hai. Wahi rakhein? (Y/n)"
+        case "$keep" in n|N|no|NO) ASK_DB=1 ;; *) ASK_DB=0 ;; esac
+    fi
+fi
+
+if [ "$ASK_DB" -eq 1 ]; then
+    echo "  aaPanel > Databases mein jo database banaya hai, uski details daaliye:"
+    tries=0
+    while :; do
+        tries=$((tries + 1))
+        ask DB_NAME "Database name"
+        if [ -z "$DB_NAME" ]; then
+            warn "Database name khaali nahi ho sakta."
+        else
+            ask DB_USER "Database username" "$DB_NAME"
+            ask_secret DB_PASS "Database password"
+            case "$DB_PASS$DB_NAME$DB_USER" in
+                *"'"*|*\\*) warn "Name/password mein ' ya \\ nahi chalega. aaPanel mein password badal kar daaliye." ;;
+                *) if db_connect "$DB_NAME" "$DB_USER" "$DB_PASS"; then break; fi
+                   warn "Database connect nahi hua. Name / username / password check kijiye." ;;
+            esac
+        fi
+        [ "$tries" -lt 3 ] || die "3 baar try ho gaya. aaPanel > Databases mein details check karke command dobara chalaiye."
+    done
+    set_env DB_CONNECTION mysql
+    set_env DB_HOST "$DB_HOST_OK"
+    set_env DB_PORT 3306
+    set_env DB_DATABASE "'$DB_NAME'"
+    set_env DB_USERNAME "'$DB_USER'"
+    set_env DB_PASSWORD "'$DB_PASS'"
+fi
+ok "Database connect ho gaya ($(get_env DB_DATABASE))"
+
+SCHEME="http"
+[ -f "/www/server/panel/vhost/cert/$DOMAIN/fullchain.pem" ] && SCHEME="https"
+set_env APP_NAME Scrollix
+set_env APP_ENV production
+set_env APP_DEBUG false
+set_env LOG_LEVEL error
+set_env APP_URL "$SCHEME://$DOMAIN"
+[ -n "$(get_env APP_KEY)" ] || "${PHP[@]}" artisan key:generate --force --no-interaction -q
+
+"${PHP[@]}" artisan migrate --force --no-interaction
+ok "Tables ready"
+
+# ---------------------------------------------------------------------
+step "6/8  Video storage + upload limit (100 MB)"
+mkdir -p storage/app/public/videos
+if [ -L public/storage ] || [ ! -e public/storage ]; then
+    ln -sfn "$APP_DIR/storage/app/public" public/storage
+fi
+# PHP upload limit sirf is site ke liye (public/.user.ini)
+[ -e public/.user.ini ] && { chattr -i public/.user.ini 2>/dev/null || true; }
+cat > public/.user.ini <<EOF
+open_basedir=$APP_DIR/:/tmp/
+upload_max_filesize=110M
+post_max_size=110M
+max_execution_time=300
+max_input_time=300
+memory_limit=256M
+EOF
+ok "Storage link + upload limit set"
+
+# ---------------------------------------------------------------------
+step "7/8  Cache + permissions"
+"${PHP[@]}" artisan optimize --no-interaction -q
+if id "$WEB_USER" >/dev/null 2>&1; then chown -R "$WEB_USER:$WEB_USER" "$APP_DIR" 2>/dev/null || true; fi
+chmod -R ug+rwX storage bootstrap/cache
+chmod 640 .env
+ok "Ready"
+
+# ---------------------------------------------------------------------
+step "8/8  Web server ($([ -n "$WEB" ] && echo "$WEB" || echo 'nahi mila'))"
+STAMP="$(date +%Y%m%d%H%M%S)"
+MANUAL=0
+if [ "$WEB" = "nginx" ]; then
+    REWRITE="/www/server/panel/vhost/rewrite/$DOMAIN.conf"
+    cp "$NGINX_VHOST" "$NGINX_VHOST.bak-$STAMP"
+    [ -f "$REWRITE" ] && cp "$REWRITE" "$REWRITE.bak-$STAMP"
+
+    # Site ka root -> /public
+    sed -i -E "s#^(\s*root\s+)${APP_DIR}/?;#\1${APP_DIR}/public;#" "$NGINX_VHOST"
+    # Site ka PHP version -> jo upar mila
+    if [ -f "/www/server/nginx/conf/enable-php-$PHP_VER_NUM.conf" ]; then
+        sed -i -E "s#enable-php-[0-9]+\.conf#enable-php-$PHP_VER_NUM.conf#" "$NGINX_VHOST"
+    fi
+    # 100 MB tak ki video upload
+    grep -q 'client_max_body_size' "$NGINX_VHOST" \
+        || sed -i -E "0,/^\s*root\s+[^;]+;/s//&\n    client_max_body_size 110m;/" "$NGINX_VHOST"
+    # Laravel URL rewrite
+    if grep -q "rewrite/$DOMAIN.conf" "$NGINX_VHOST"; then
+        cat > "$REWRITE" <<'EOF'
+location / {
+    try_files $uri $uri/ /index.php?$query_string;
+}
+EOF
+    else
+        warn "Rewrite include nahi mila: aaPanel > Website > $DOMAIN > URL rewrite > 'laravel5' select karke Save kijiye."
+        MANUAL=1
+    fi
+
+    if /www/server/nginx/sbin/nginx -t >/dev/null 2>&1; then
+        /www/server/nginx/sbin/nginx -s reload
+        ok "Nginx config update + reload (backup: $NGINX_VHOST.bak-$STAMP)"
+    else
+        cp "$NGINX_VHOST.bak-$STAMP" "$NGINX_VHOST"
+        if [ -f "$REWRITE.bak-$STAMP" ]; then cp "$REWRITE.bak-$STAMP" "$REWRITE"; fi
+        warn "Nginx config test fail hua, purani config wapas laga di."
+        MANUAL=1
+    fi
+    grep -qE "^\s*root\s+${APP_DIR}/public;" "$NGINX_VHOST" || MANUAL=1
+
+elif [ "$WEB" = "apache" ]; then
+    cp "$APACHE_VHOST" "$APACHE_VHOST.bak-$STAMP"
+    sed -i -E "s#(DocumentRoot\s+\"?)${APP_DIR}/?(\"|\s*$)#\1${APP_DIR}/public\2#" "$APACHE_VHOST"
+    if [ -S "/tmp/php-cgi-$PHP_VER_NUM.sock" ]; then
+        sed -i -E "s#php-cgi-[0-9]+\.sock#php-cgi-$PHP_VER_NUM.sock#g" "$APACHE_VHOST"
+    fi
+    if /www/server/apache/bin/apachectl -t >/dev/null 2>&1; then
+        /www/server/apache/bin/apachectl -k graceful
+        ok "Apache config update + reload (backup: $APACHE_VHOST.bak-$STAMP)"
+    else
+        cp "$APACHE_VHOST.bak-$STAMP" "$APACHE_VHOST"
+        warn "Apache config test fail hua, purani config wapas laga di."
+        MANUAL=1
+    fi
+    grep -qE "DocumentRoot\s+\"?${APP_DIR}/public" "$APACHE_VHOST" || MANUAL=1
+else
+    warn "aaPanel mein '$DOMAIN' ki website config nahi mili."
+    MANUAL=1
+fi
+
+if [ "$MANUAL" -eq 1 ]; then
+    warn "Ye aaPanel mein haath se kar dijiye (Website > $DOMAIN > Conf):"
+    warn "  - Site directory > Running directory: /public  (Save)"
+    warn "  - URL rewrite: laravel5  (Save)"
+    warn "  - PHP version: $PHP_VER_NUM"
+fi
+
+# ---------------------------------------------------------------------
+step "Site check"
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/" || true)"
+if [ "$code" = "301" ] || [ "$code" = "302" ]; then
+    code="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" || true)"
+fi
+if [ "$code" = "200" ]; then
+    ok "Site chal rahi hai (HTTP 200)"
+else
+    warn "Site ne HTTP $code diya."
+    if [ -f storage/logs/laravel.log ]; then
+        warn "Laravel error log (last 15 lines):"
+        tail -n 15 storage/logs/laravel.log || true
+    fi
+fi
+
+printf "\n${C_G}Ho gaya!  %s://%s${C_0}\n" "$SCHEME" "$DOMAIN"
+printf "Update ke liye yahi command dobara chalaiye.\n"
+[ "$SCHEME" = "https" ] || printf "SSL (https) ke liye: aaPanel > Website > %s > SSL > Let's Encrypt.\n" "$DOMAIN"
+echo

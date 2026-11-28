@@ -38,6 +38,16 @@ php artisan serve
 
 Open http://127.0.0.1:8000.
 
+## Deploy on aaPanel (one command)
+
+Create the website (`hunario.com`) and a MySQL database in aaPanel first. Then run this in the aaPanel terminal as root:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/knsoftic/videoapp/main/deploy-aapanel.sh)
+```
+
+It downloads the code to `/www/wwwroot/hunario.com`, installs packages, asks for the database name, username and password, runs migrations, points the site to `/public`, sets the Laravel rewrite and a 100 MB upload limit, and reloads Nginx/Apache. Run the same command again to update the site to the latest code. For another domain or folder, set `DOMAIN=` and `APP_DIR=` in front of `bash`.
+
 ## Upload size
 
 Videos up to 100 MB are allowed. PHP must allow that too, so in `php.ini` set `upload_max_filesize` and `post_max_size` to at least `110M`.
