@@ -48,6 +48,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/knsoftic/videoapp/main/deplo
 
 It downloads the code to `/www/wwwroot/hunario.com`, installs packages, asks for the database name, username and password, runs migrations, points the site to `/public`, sets the Laravel rewrite and a 100 MB upload limit, and reloads Nginx/Apache. Run the same command again to update the site to the latest code. For another domain or folder, set `DOMAIN=` and `APP_DIR=` in front of `bash`.
 
+### Removing an old site from the same domain
+
+If the domain had an older site, this finds everything still tied to it (old files, running processes, PM2/supervisor/systemd apps, cron jobs, reverse proxies and redirects, other configs for the same domain, extra domains), lists it, and after you type `yes` moves it all to `/www/backup/<domain>-cleanup-<time>/`. It then runs the deploy script so only this app is left.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/knsoftic/videoapp/main/cleanup-aapanel.sh)
+```
+
+Add `DRY_RUN=1` in front of `bash` to only see the list. Old databases are not touched; delete them in aaPanel > Databases.
+
 ## Upload size
 
 Videos up to 100 MB are allowed. PHP must allow that too, so in `php.ini` set `upload_max_filesize` and `post_max_size` to at least `110M`.
