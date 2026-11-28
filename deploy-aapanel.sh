@@ -39,6 +39,29 @@ ask_secret() { # ask_secret VAR "Question"
 
 [ "$(id -u)" -eq 0 ] || die "Ye command root user se chalaiye (aaPanel ka Terminal root hota hai)."
 
+# Nginx config se 'location /' aur proxy_pass wale location blocks hatane ka awk (mawk-safe)
+STRIP_AWK='
+function cnt(s, re) { return gsub(re, "", s) }
+{
+    if (!inb && $0 ~ /^[ \t]*location[ \t]/) {
+        inb = 1; buf = ""; depth = 0; opened = 0
+        isroot = ($0 ~ /^[ \t]*location[ \t]+\/[ \t]*([{].*)?$/)
+    }
+    if (inb) {
+        buf = buf $0 "\n"
+        o = cnt($0, "[{]"); c = cnt($0, "[}]")
+        depth += o - c
+        if (o > 0) opened = 1
+        if (opened && depth <= 0) {
+            inb = 0
+            if (!(isroot || buf ~ /proxy_pass/)) printf "%s", buf
+        }
+        next
+    }
+    print
+}
+END { if (inb) printf "%s", buf }'
+
 printf "\n${C_G}Scrollix deploy  ->  %s  (%s)${C_0}\n" "$DOMAIN" "$APP_DIR"
 
 # ---------------------------------------------------------------------
@@ -252,6 +275,14 @@ if [ "$WEB" = "nginx" ]; then
     cp "$NGINX_VHOST" "$NGINX_VHOST.bak-$STAMP"
     [ -f "$REWRITE" ] && cp "$REWRITE" "$REWRITE.bak-$STAMP"
 
+    # Purana 'location / {...}' ya proxy_pass wala block hatao (warna Laravel ka rule takrayega
+    # aur purani site / proxy hi khulti rahegi). Laravel ka 'location /' rewrite file mein jaata hai.
+    awk "$STRIP_AWK" "$NGINX_VHOST" > /tmp/scrollix-vhost.$$
+    if ! cmp -s /tmp/scrollix-vhost.$$ "$NGINX_VHOST"; then
+        cat /tmp/scrollix-vhost.$$ > "$NGINX_VHOST"
+        ok "Purana 'location /' / proxy_pass block config se hataya"
+    fi
+    rm -f /tmp/scrollix-vhost.$$
     # Site ka root -> /public
     sed -i -E "s#^(\s*root\s+)${APP_DIR}/?;#\1${APP_DIR}/public;#" "$NGINX_VHOST"
     # Site ka PHP version -> jo upar mila

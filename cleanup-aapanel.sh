@@ -122,6 +122,38 @@ elif cmd == 'domain-del':                    # site domain... -> remove extra do
 PYEOF
 panel() { if [ -n "$PY" ]; then "$PY" "$TMP/panel.py" "$@" 2>/dev/null || true; fi; }
 
+# Main nginx config se 'location /' aur proxy_pass wale location blocks hatata hai.
+# mode=list -> sirf dikhata hai kya hatega.  (mawk-safe: [ \t] instead of [[:space:]])
+STRIP_AWK='
+function cnt(s, re) { return gsub(re, "", s) }
+{
+    if (!inb && $0 ~ /^[ \t]*location[ \t]/) {
+        inb = 1; buf = ""; depth = 0; opened = 0
+        isroot = ($0 ~ /^[ \t]*location[ \t]+\/[ \t]*([{].*)?$/)
+    }
+    if (inb) {
+        buf = buf $0 "\n"
+        o = cnt($0, "[{]"); c = cnt($0, "[}]")
+        depth += o - c
+        if (o > 0) opened = 1
+        if (opened && depth <= 0) {
+            inb = 0
+            if (isroot || buf ~ /proxy_pass/) {
+                if (mode == "list") {
+                    n = split(buf, L, "\n"); hdr = L[1]; pp = ""
+                    for (i = 1; i <= n; i++) if (L[i] ~ /proxy_pass/) pp = L[i]
+                    gsub(/^[ \t]+|[ \t]*[{].*$/, "", hdr)
+                    gsub(/^[ \t]+|;.*$/, "", pp)
+                    print hdr (pp != "" ? "  ->  " pp : "")
+                }
+            } else if (mode != "list") printf "%s", buf
+        }
+        next
+    }
+    if (mode != "list") print
+}
+END { if (inb && mode != "list") printf "%s", buf }'
+
 printf "\n${C_G}Purani site ki safai  ->  %s  (%s)${C_0}\n" "$DOMAIN" "$APP_DIR"
 
 # =====================================================================
@@ -158,13 +190,116 @@ if [ -d "$APP_DIR" ]; then
     fi
 fi
 
-# ---- Chal rahe process ------------------------------------------------
+# ---- Reverse proxy / redirect ----------------------------------------
+PROXY_FILES=()
+for f in "$NGX/proxy/$DOMAIN"/*.conf "$APC/proxy/$DOMAIN"/*.conf "$NGX/redirect/$DOMAIN"/*.conf "$APC/redirect/$DOMAIN"/*.conf; do
+    if [ -f "$f" ]; then PROXY_FILES+=("$f"); fi
+done
+for f in "$NGX/extension/$DOMAIN"/*.conf; do
+    if [ -f "$f" ] && grep -q 'proxy_pass' "$f"; then PROXY_FILES+=("$f"); fi
+done
+PROXY_JSON="/www/server/panel/data/proxyfile.json"
+REDIRECT_JSON="/www/server/panel/data/redirect.conf"
+PANEL_PROXIES=()
+for j in "$PROXY_JSON" "$REDIRECT_JSON"; do
+    if [ -f "$j" ]; then
+        while IFS= read -r n; do
+            if [ -n "$n" ]; then PANEL_PROXIES+=("$n ($(basename "$j"))"); fi
+        done < <(panel json-list "$j" "$DOMAIN")
+    fi
+done
+# Main config ke andar haath se likha proxy, jaise:  location / { proxy_pass http://127.0.0.1:3100; }
+INLINE_BLOCKS=()
+if [ -f "$MAIN_NGX" ]; then
+    while IFS= read -r l; do
+        if [ -n "$l" ]; then INLINE_BLOCKS+=("$l"); fi
+    done < <(awk -v mode=list "$STRIP_AWK" "$MAIN_NGX" 2>/dev/null || true)
+fi
+REWRITE_PROXY=""
+if [ -f "$REWRITE" ] && grep -q 'proxy_pass' "$REWRITE"; then REWRITE_PROXY="yes"; fi
+
+# ---- Proxy ke peeche chal raha purana app (jaise Next.js on :3100) ----
 SAFE=" "; p=$$
 while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
     SAFE="$SAFE$p "
     p="$(awk '/^PPid:/{print $2}' "/proc/$p/status" 2>/dev/null || true)"
 done
+PANEL_PORT="$(cat /www/server/panel/data/port.pl 2>/dev/null || true)"
+PORTS=(); srcs=()
+for f in "$MAIN_NGX" "$REWRITE" ${PROXY_FILES[@]+"${PROXY_FILES[@]}"}; do
+    if [ -f "$f" ]; then srcs+=("$f"); fi
+done
+if [ ${#srcs[@]} -gt 0 ]; then
+    for port in $(grep -hE '^[[:space:]]*proxy_pass[[:space:]]' "${srcs[@]}" 2>/dev/null \
+            | grep -oE 'https?://(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):[0-9]+' | grep -oE '[0-9]+$' | sort -u || true); do
+        case "$port" in 80|443|"$PANEL_PORT") continue ;; esac
+        PORTS+=("$port")
+    done
+fi
+
+port_pids() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltnp "sport = :$1" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true
+    elif command -v lsof >/dev/null 2>&1; then
+        lsof -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u || true
+    fi
+}
+project_dir() {  # /www/wwwroot/X/... -> /www/wwwroot/X   (home/root bhi)
+    case "$1" in
+        /www/wwwroot/?*) echo "$1" | cut -d/ -f1-4 ;;
+        /home/?*/?*)     echo "$1" | cut -d/ -f1-4 ;;
+        /root/?*)        echo "$1" | cut -d/ -f1-3 ;;
+        *)               echo "" ;;
+    esac
+}
+
+LISTEN_DESC=(); OLD_APP_DIRS=(); PORT_PIDS=" "; ALL_ANC=" "
+for port in ${PORTS[@]+"${PORTS[@]}"}; do
+    for lp in $(port_pids "$port"); do
+        case "$SAFE" in *" $lp "*) continue ;; esac
+        lcomm="$(cat "/proc/$lp/comm" 2>/dev/null || true)"
+        lcwd="$(readlink "/proc/$lp/cwd" 2>/dev/null || true)"
+        case "$lcomm" in
+            nginx|httpd|php-fpm*|mysqld|mariadbd|BT-Panel|BT-Task|sshd) continue ;;
+            docker-proxy)
+                LISTEN_DESC+=("port $port: Docker container - 'docker ps' se dekh kar 'docker stop <id>' kijiye (script Docker ko nahi chhooti)")
+                continue ;;
+        esac
+        LISTEN_DESC+=("port $port: PID $lp  $lcomm${lcwd:+   (folder: $lcwd)}")
+        PORT_PIDS="$PORT_PIDS$lp "
+        q="$lp"
+        while :; do
+            q="$(awk '/^PPid:/{print $2}' "/proc/$q/status" 2>/dev/null || true)"
+            if [ -z "$q" ] || ! [ "$q" -gt 1 ] 2>/dev/null; then break; fi
+            case "$SAFE" in *" $q "*) break ;; esac
+            ALL_ANC="$ALL_ANC$q "
+            qc="$(cat "/proc/$q/comm" 2>/dev/null || true)"
+            case "$qc" in node|npm*|npx|yarn*|pnpm*|bun|next*|nuxt*) PORT_PIDS="$PORT_PIDS$q " ;; esac
+        done
+        pd="$(project_dir "$lcwd")"
+        if [ -n "$pd" ] && [ "$pd" != "$APP_DIR" ] && [[ "$APP_DIR" != "$pd/"* ]]; then
+            shared=0
+            for f in "$NGX"/*.conf "$APC"/*.conf; do
+                if [ -f "$f" ] && [ "$f" != "$MAIN_NGX" ] && [ "$f" != "$MAIN_APC" ] && grep -qF "$pd" "$f"; then shared=1; fi
+            done
+            if [ "$shared" -eq 1 ]; then
+                LISTEN_DESC+=("   folder $pd kisi aur website mein bhi use hai - ise nahi hataunga")
+            else
+                case " ${OLD_APP_DIRS[*]-} " in *" $pd "*) ;; *) OLD_APP_DIRS+=("$pd") ;; esac
+            fi
+        fi
+    done
+done
+
+# Jin folders se jude process / cron / services dhoondhne hain
 APP_REAL="$(readlink -f "$APP_DIR" 2>/dev/null || echo "$APP_DIR")"
+DIRS=("$APP_DIR")
+if [ "$APP_REAL" != "$APP_DIR" ]; then DIRS+=("$APP_REAL"); fi
+for d in ${OLD_APP_DIRS[@]+"${OLD_APP_DIRS[@]}"}; do DIRS+=("$d"); MATCH+=(-e "$d"); done
+DIR_MATCH=()
+for d in "${DIRS[@]}"; do DIR_MATCH+=(-e "$d"); done
+
+# ---- Chal rahe process ------------------------------------------------
 PROC_PIDS=(); PROC_DESC=()
 for d in /proc/[0-9]*; do
     pid="${d#/proc/}"
@@ -172,12 +307,18 @@ for d in /proc/[0-9]*; do
     cmd="$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null || true)"
     comm="$(cat "$d/comm" 2>/dev/null || true)"
     if [ -z "$comm" ] && [ -n "$cmd" ]; then comm="$(basename "${cmd%% *}")"; fi
-    case "$comm" in
-        bash|sh|dash|zsh|fish|sshd|login|su|sudo|screen|tmux*|nginx|httpd|php-fpm*|mysqld|mariadbd|BT-Panel|BT-Task|"") continue ;;
-    esac
-    cwd="$(readlink "$d/cwd" 2>/dev/null || true)"
-    if [ "$cwd" = "$APP_DIR" ] || [ "$cwd" = "$APP_REAL" ] || [[ "$cwd" == "$APP_DIR/"* ]] || [[ "$cwd" == "$APP_REAL/"* ]] \
-        || [[ "$cmd" == *"$APP_DIR"* ]] || [[ "$cmd" == *"$APP_REAL"* ]]; then
+    hit=0
+    case "$PORT_PIDS" in *" $pid "*) hit=1 ;; esac
+    if [ "$hit" -eq 0 ]; then
+        case "$comm" in
+            bash|sh|dash|zsh|fish|sshd|login|su|sudo|screen|tmux*|nginx|httpd|php-fpm*|mysqld|mariadbd|BT-Panel|BT-Task|"") continue ;;
+        esac
+        cwd="$(readlink "$d/cwd" 2>/dev/null || true)"
+        for dir in "${DIRS[@]}"; do
+            if [ "$cwd" = "$dir" ] || [[ "$cwd" == "$dir/"* ]] || [[ "$cmd" == *"$dir"* ]]; then hit=1; fi
+        done
+    fi
+    if [ "$hit" -eq 1 ]; then
         PROC_PIDS+=("$pid"); PROC_DESC+=("PID $pid  $comm  ${cmd:0:90}")
     fi
 done
@@ -191,15 +332,17 @@ if [ -n "$PM2_BIN" ] && [ -n "$PY" ]; then
     export PATH="$(dirname "$PM2_BIN"):$PATH"
     while IFS= read -r n; do
         if [ -n "$n" ]; then PM2_APPS+=("$n"); fi
-    done < <("$PM2_BIN" jlist 2>/dev/null | APPD="$APP_DIR" "$PY" -c '
+    done < <("$PM2_BIN" jlist 2>/dev/null | APPD="$(printf '%s\n' "${DIRS[@]}")" PIDS="$PORT_PIDS $ALL_ANC" "$PY" -c '
 import sys, json, os
 try: apps = json.load(sys.stdin)
 except Exception: apps = []
-d = os.environ["APPD"]
+dirs = [d for d in os.environ["APPD"].split("\n") if d]
+pids = set(os.environ["PIDS"].split())
 for a in apps:
     env = a.get("pm2_env", {})
     where = (env.get("pm_cwd") or "") + " " + (env.get("pm_exec_path") or "")
-    if d in where: print(a.get("name"))
+    if any(d in where for d in dirs) or str(a.get("pid")) in pids:
+        print(a.get("name"))
 ' 2>/dev/null || true)
 fi
 
@@ -210,7 +353,7 @@ for f in /etc/supervisor/conf.d/*.conf /etc/supervisord.d/*.ini /etc/supervisord
 done
 SVC_FILES=()
 for f in /etc/systemd/system/*.service; do
-    if [ -f "$f" ] && grep -qF "$APP_DIR" "$f"; then SVC_FILES+=("$f"); fi
+    if [ -f "$f" ] && grep -qF "${DIR_MATCH[@]}" "$f"; then SVC_FILES+=("$f"); fi
 done
 
 # ---- Cron jobs --------------------------------------------------------
@@ -240,26 +383,6 @@ CROND_FILES=()
 for f in /etc/cron.d/*; do
     if [ -f "$f" ] && grep -qF "${MATCH[@]}" "$f"; then CROND_FILES+=("$f"); fi
 done
-
-# ---- Reverse proxy / redirect ----------------------------------------
-PROXY_FILES=()
-for f in "$NGX/proxy/$DOMAIN"/*.conf "$APC/proxy/$DOMAIN"/*.conf "$NGX/redirect/$DOMAIN"/*.conf "$APC/redirect/$DOMAIN"/*.conf; do
-    if [ -f "$f" ]; then PROXY_FILES+=("$f"); fi
-done
-PROXY_JSON="/www/server/panel/data/proxyfile.json"
-REDIRECT_JSON="/www/server/panel/data/redirect.conf"
-PANEL_PROXIES=()
-for j in "$PROXY_JSON" "$REDIRECT_JSON"; do
-    if [ -f "$j" ]; then
-        while IFS= read -r n; do
-            if [ -n "$n" ]; then PANEL_PROXIES+=("$n ($(basename "$j"))"); fi
-        done < <(panel json-list "$j" "$DOMAIN")
-    fi
-done
-INLINE_PROXY=""
-if [ -f "$MAIN_NGX" ]; then INLINE_PROXY="$(grep -nE '^[[:space:]]*proxy_pass' "$MAIN_NGX" || true)"; fi
-REWRITE_PROXY=""
-if [ -f "$REWRITE" ] && grep -q 'proxy_pass' "$REWRITE"; then REWRITE_PROXY="yes"; fi
 
 # ---- Isi domain ki doosri website config -----------------------------
 OTHER_VHOSTS=(); OTHER_DESC=()
@@ -291,7 +414,7 @@ KEEP_NAMES="${KEEP_NAMES# }"; KEEP_NAMES="${KEEP_NAMES:-$DOMAIN}"
 # ---- Report -----------------------------------------------------------
 TOTAL=$(( ${#OLD_FILES[@]} + ${#PROC_PIDS[@]} + ${#PM2_APPS[@]} + ${#SUP_FILES[@]} + ${#SVC_FILES[@]} \
         + ${#CRON_DESC[@]} + ${#CROND_FILES[@]} + ${#PROXY_FILES[@]} + ${#PANEL_PROXIES[@]} \
-        + ${#OTHER_VHOSTS[@]} + ${#EXTRA_DOMAINS[@]} ))
+        + ${#OTHER_VHOSTS[@]} + ${#EXTRA_DOMAINS[@]} + ${#INLINE_BLOCKS[@]} + ${#OLD_APP_DIRS[@]} ))
 
 section() {     # section "Title" items...
     local title="$1"; shift
@@ -304,6 +427,9 @@ section() {     # section "Title" items...
     done
     if [ "$i" -gt 40 ]; then printf "     ... aur %d\n" $((i - 40)); fi
 }
+section "Main config mein proxy / 'location /' (hatega)" ${INLINE_BLOCKS[@]+"${INLINE_BLOCKS[@]}"}
+section "Proxy ke peeche chal raha purana app"        ${LISTEN_DESC[@]+"${LISTEN_DESC[@]}"}
+section "Purane app ka folder (backup mein move hoga)" ${OLD_APP_DIRS[@]+"${OLD_APP_DIRS[@]}"}
 section "Purani files/folders ($APP_DIR)"            ${OLD_FILES[@]+"${OLD_FILES[@]}"}
 section "Chal rahe purane process (band honge)"      ${PROC_DESC[@]+"${PROC_DESC[@]}"}
 section "PM2 apps (delete honge)"                     ${PM2_APPS[@]+"${PM2_APPS[@]}"}
@@ -315,11 +441,6 @@ section "aaPanel proxy/redirect list entries"         ${PANEL_PROXIES[@]+"${PANE
 section "Isi domain ki doosri website config"         ${OTHER_DESC[@]+"${OTHER_DESC[@]}"}
 section "Extra domains (site se hatenge, sirf '$KEEP_NAMES' rahega)" ${EXTRA_DOMAINS[@]+"${EXTRA_DOMAINS[@]}"}
 
-if [ -n "$INLINE_PROXY" ]; then
-    warn "Main config ($MAIN_NGX) ke andar proxy_pass likha hai:"
-    printf '%s\n' "$INLINE_PROXY" | sed 's/^/        /'
-    warn "Ise aaPanel > Website > $DOMAIN > Conf mein se haath se hata dijiye."
-fi
 if [ -n "$REWRITE_PROXY" ]; then warn "URL rewrite mein proxy rule hai - deploy ise Laravel rule se badal dega."; fi
 if [ ${#OTHER_VHOSTS[@]} -gt 0 ]; then
     warn "Doosri config ke folders delete nahi honge (wo kisi aur site ke ho sakte hain). Zarurat ho to aaPanel se hataiye."
@@ -343,7 +464,8 @@ step "2/2  Safai"
 mkdir -p "$BK"
 {
     echo "Cleanup $DOMAIN  $STAMP"
-    printf '%s\n' ${OLD_FILES[@]+"${OLD_FILES[@]}"} ${PROC_DESC[@]+"${PROC_DESC[@]}"} ${CRON_DESC[@]+"${CRON_DESC[@]}"} \
+    printf '%s\n' ${INLINE_BLOCKS[@]+"${INLINE_BLOCKS[@]}"} ${LISTEN_DESC[@]+"${LISTEN_DESC[@]}"} ${OLD_APP_DIRS[@]+"${OLD_APP_DIRS[@]}"} \
+        ${OLD_FILES[@]+"${OLD_FILES[@]}"} ${PROC_DESC[@]+"${PROC_DESC[@]}"} ${CRON_DESC[@]+"${CRON_DESC[@]}"} \
         ${PROXY_FILES[@]+"${PROXY_FILES[@]}"} ${OTHER_DESC[@]+"${OTHER_DESC[@]}"} ${EXTRA_DOMAINS[@]+"${EXTRA_DOMAINS[@]}"}
 } > "$BK/report.txt"
 
@@ -417,6 +539,11 @@ for f in "$MAIN_NGX" "$MAIN_APC" "$REWRITE" "$PROXY_JSON" "$REDIRECT_JSON"; do
 done
 
 for f in ${PROXY_FILES[@]+"${PROXY_FILES[@]}"}; do move_to_bk "$f" web; WEB_CHANGED=1; done
+if [ ${#INLINE_BLOCKS[@]} -gt 0 ] && [ -f "$MAIN_NGX" ]; then
+    awk "$STRIP_AWK" "$MAIN_NGX" > "$TMP/main.conf"
+    cat "$TMP/main.conf" > "$MAIN_NGX"
+    WEB_CHANGED=1
+fi
 for f in ${OTHER_VHOSTS[@]+"${OTHER_VHOSTS[@]}"}; do move_to_bk "$f" web; WEB_CHANGED=1; done
 if [ ${#EXTRA_DOMAINS[@]} -gt 0 ]; then
     if [ -f "$MAIN_NGX" ]; then
@@ -475,6 +602,9 @@ if [ ${#OLD_FILES[@]} -gt 0 ]; then
     done
     ok "${#OLD_FILES[@]} purani files/folders hatayi"
 fi
+for d in ${OLD_APP_DIRS[@]+"${OLD_APP_DIRS[@]}"}; do
+    if [ -e "$d" ]; then move_to_bk "$d" old-app; ok "Purane app ka folder hataya: $d"; fi
+done
 
 # =====================================================================
 step "Naya app (deploy) chala raha hoon"
