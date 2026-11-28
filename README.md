@@ -1,0 +1,55 @@
+# Scrollix
+
+A short-video app built with Laravel 12. People can create an account, log in, upload videos and scroll through them one at a time.
+
+- **On a phone** it looks like an Android app: full-screen vertical videos, swipe up/down, and a bottom navigation bar.
+- **On a computer** it looks like a website: a header, a left sidebar and the video in the middle.
+
+## Features
+
+- Sign up (name, username, email, password) and log in with email or username
+- Upload videos (MP4, MOV, WEBM, up to 100 MB) with a preview, caption and progress bar
+- Vertical scroll feed with autoplay, tap to pause, sound on/off, share link and infinite loading
+- Profile page with a grid of the user's videos, and delete for your own videos
+
+## Requirements
+
+- PHP 8.2+ with `fileinfo` and `pdo_mysql`
+- Composer
+- MySQL or MariaDB (XAMPP works)
+
+## Setup
+
+```bash
+git clone https://github.com/knsoftic/videoapp.git
+cd videoapp
+composer install
+cp .env.example .env
+php artisan key:generate
+```
+
+Create a database called `scroll_video` in MySQL (or change `DB_*` in `.env`), then run:
+
+```bash
+php artisan migrate
+php artisan storage:link
+php artisan serve
+```
+
+Open http://127.0.0.1:8000.
+
+## Upload size
+
+Videos up to 100 MB are allowed. PHP must allow that too, so in `php.ini` set `upload_max_filesize` and `post_max_size` to at least `110M`.
+
+## Main files
+
+| Path | What it does |
+| --- | --- |
+| `routes/web.php` | All routes |
+| `app/Http/Controllers/AuthController.php` | Sign up, log in, log out |
+| `app/Http/Controllers/VideoController.php` | Feed, upload, delete |
+| `app/Http/Controllers/ProfileController.php` | Profile page |
+| `resources/views/` | Blade pages (feed, upload, profile, auth) |
+| `public/css/app.css` | All styles (mobile app look + desktop website look) |
+| `public/js/app.js` | Feed scrolling/autoplay and upload progress |
